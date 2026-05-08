@@ -1,0 +1,79 @@
+# print-agent-go
+
+本机 **系统托盘 + 127.0.0.1 HTTP** 打印代理，与仓库内 Java `POST /print/pdf` 配合：代理从后端拉取 PDF，再在本机静默送打印机（**macOS 用 `lp`，Windows 用 SumatraPDF 静默送打**）。
+
+## 平台支持（已对齐 Win + macOS）
+
+| 平台 | 打印能力 | 说明 |
+|------|----------|------|
+| macOS | ✅ | 通过系统 `lp` / CUPS 静默打印 |
+| Windows | ✅ | 通过 SumatraPDF 命令行静默打印（支持内置或 `PRINT_AGENT_SUMATRA`） |
+
+## 依赖
+
+- Go 1.22+
+- **macOS**：需开启 CGO（系统托盘与原生链路）；Xcode Command Line Tools
+- **Windows**：托盘同样依赖 CGO；静默打印需 [SumatraPDF](https://www.sumatrapdfreader.org/)
+
+## 构建
+
+```bash
+cd print-agent-go
+go mod tidy
+go build -o print-agent .
+```
+
+## 环境变量
+
+| 变量 | 含义 | 默认 |
+|------|------|------|
+| `PRINT_AGENT_PORT` | 监听端口 | `17890` |
+| `PRINT_AGENT_BACKEND` | 解析相对 `url` 时的 Java 根地址 | `http://127.0.0.1:8080` |
+| `PRINT_AGENT_SUMATRA` | Windows 下 SumatraPDF 可执行文件路径 | 可选（未设置则自动找内置/系统 PATH） |
+
+## 日志
+
+- 日志目录：可执行文件同级 `logs/`
+- 日志文件：`logs/go-agent.log`
+- 关键日志点：启动配置、`/printers`、上游拉取、PDF 解析、Sumatra 调用结果
+
+Windows 下 SumatraPDF 查找顺序：
+1. `PRINT_AGENT_SUMATRA`
+2. 程序目录 `./SumatraPDF/SumatraPDF.exe`
+3. 程序目录 `./SumatraPDF.exe`
+4. 系统 `PATH` 中的 `SumatraPDF.exe`
+
+## HTTP 接口
+
+- `GET /health` → `{ "ok": true }`
+- `GET /printers` → `{ "printers": [...], "defaultPrinter": "..." }`
+- `POST /v1/print-pdf`  
+  - JSON：`{ "pdf_base64": "...", "printer_name": "可选" }`  
+  - 或 `Content-Type: application/pdf` 原始体，可选查询参数 `?printer=名称`
+- `POST /v1/fetch-and-print`：向 Java 请求 PDF 再本机打印  
+
+```json
+{
+  "url": "http://127.0.0.1:8080/print/pdf",
+  "method": "POST",
+  "headers": { "Authorization": "Bearer ..." },
+  "json_body": {
+    "templateCode": "LAB_REPORT",
+    "hosnum": "001",
+    "params": { "count": 50 },
+    "paperSize": "A4",
+    "orientation": "portrait",
+    "margin": "15mm"
+  },
+  "printer_name": ""
+}
+```
+
+`url` 也可写相对路径（如 `print/pdf`），会与 `PRINT_AGENT_BACKEND` 拼接。
+
+浏览器页面在 **HTTPS** 下调用 `http://127.0.0.1` 可能被混合内容策略拦截，需同协议页面、浏览器策略或扩展放行。
+
+## 与 HIS 集成思路
+
+1. 页面 `fetch('http://127.0.0.1:17890/v1/fetch-and-print', { method: 'POST', body: JSON.stringify({...}) })`
+2. 或由后端下发临时 PDF URL，页面改调 `/v1/print-pdf` 传 base64

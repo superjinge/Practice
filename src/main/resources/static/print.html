@@ -1,0 +1,791 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>打印预览</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+      font-size: 14px; background: #f0f2f5;
+      height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+    }
+
+    /* ── 顶栏 ── */
+    .topbar {
+      background: #1a365d; color: #fff; padding: 0 20px;
+      display: flex; align-items: center; gap: 12px; height: 48px; flex-shrink: 0;
+    }
+    .topbar h1 { font-size: 15px; font-weight: 600; letter-spacing: .5px; }
+    .topbar .sep { width: 1px; height: 20px; background: rgba(255,255,255,.3); }
+    .topbar .tip { font-size: 12px; color: rgba(255,255,255,.65); }
+    .topbar .spacer { flex: 1; }
+    .btn {
+      padding: 6px 18px; border: none; border-radius: 4px; cursor: pointer;
+      font-size: 13px; font-weight: 500; transition: all .15s;
+    }
+    .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+    .btn:disabled { opacity: .4; cursor: not-allowed; }
+    .btn-preview  { background: #3182ce; color: #fff; }
+    .btn-print    { background: #38a169; color: #fff; }
+    .btn-pdf      { background: #805ad5; color: #fff; }
+    .btn-silent   { background: #c05621; color: #fff; }
+
+    /* ── 主体 ── */
+    .main { display: flex; flex: 1; overflow: hidden; }
+
+    /* ── 左侧面板 ── */
+    .panel {
+      width: 270px; flex-shrink: 0; background: #fff;
+      border-right: 1px solid #e2e8f0; overflow-y: auto; padding: 14px;
+    }
+    .sec-title {
+      font-size: 10.5px; font-weight: 700; color: #718096; text-transform: uppercase;
+      letter-spacing: 1px; margin: 14px 0 8px; padding-bottom: 5px;
+      border-bottom: 1px solid #e2e8f0;
+    }
+    .sec-title:first-child { margin-top: 0; }
+    .field { margin-bottom: 9px; }
+    .field label {
+      display: flex; align-items: center; justify-content: space-between;
+      font-size: 12px; color: #4a5568; margin-bottom: 3px;
+    }
+    .field label .hint { font-size: 11px; color: #a0aec0; font-weight: 400; }
+    .field input, .field select, .field textarea {
+      width: 100%; padding: 6px 8px; border: 1px solid #cbd5e0; border-radius: 4px;
+      font-size: 13px; color: #2d3748; background: #fff; outline: none;
+    }
+    .field input:focus, .field select:focus, .field textarea:focus {
+      border-color: #3182ce; box-shadow: 0 0 0 2px rgba(49,130,206,.15);
+    }
+    .field textarea { resize: vertical; font-family: monospace; min-height: 60px; }
+    .field input[type=number] { width: 80px; }
+
+    /* 行数快选 */
+    .quick-btns { display: flex; gap: 5px; margin-top: 5px; flex-wrap: wrap; }
+    .qbtn {
+      padding: 3px 9px; border: 1px solid #bee3f8; border-radius: 3px; background: #ebf8ff;
+      color: #2b6cb0; font-size: 11px; cursor: pointer; transition: all .1s;
+    }
+    .qbtn:hover { background: #bee3f8; }
+    .qbtn.active { background: #3182ce; color: #fff; border-color: #3182ce; }
+
+    /* 纸张提示 */
+    .paper-hint {
+      margin-top: 6px; padding: 6px 9px; background: #f0fff4; border-radius: 4px;
+      border: 1px solid #c6f6d5; font-size: 11px; color: #276749;
+      display: flex; align-items: flex-start; gap: 6px;
+    }
+    .paper-hint .icon { margin-top: 1px; }
+
+    /* 多页说明 */
+    .info-box {
+      margin-top: 6px; padding: 8px 10px; background: #fffbeb;
+      border: 1px solid #fbd38d; border-radius: 4px; font-size: 11.5px;
+      color: #744210; line-height: 1.6;
+    }
+    .info-box strong { color: #c05621; }
+
+    /* ── 右侧预览 ── */
+    .preview-wrap { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+
+    .preview-toolbar {
+      background: #fff; border-bottom: 1px solid #e2e8f0; padding: 8px 16px;
+      display: flex; align-items: center; gap: 14px; flex-shrink: 0;
+    }
+    .status-badge {
+      display: inline-flex; align-items: center; gap: 5px;
+      padding: 3px 9px; border-radius: 10px; font-size: 11px; font-weight: 600;
+    }
+    .status-badge.idle    { background: #edf2f7; color: #718096; }
+    .status-badge.success { background: #f0fff4; color: #276749; }
+    .status-badge.error   { background: #fff5f5; color: #c53030; }
+    .status-badge.loading { background: #ebf8ff; color: #2b6cb0; }
+    .toolbar-spacer { flex: 1; }
+    .scale-wrap { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #4a5568; }
+    .scale-wrap input[type=range] { width: 90px; cursor: pointer; }
+    .scale-val { min-width: 38px; text-align: right; font-weight: 600; color: #2d3748; font-size: 12px; }
+
+    /* 预览区域 */
+    .preview-bg {
+      flex: 1; overflow: auto; background: #4a5568;
+      display: flex; justify-content: center; align-items: flex-start;
+      padding: 24px;
+    }
+    .preview-bg.empty { align-items: center; }
+
+    .empty-tip { text-align: center; color: #e2e8f0; }
+    .empty-tip .big-icon { font-size: 52px; margin-bottom: 12px; }
+    .empty-tip .title { font-size: 15px; margin-bottom: 6px; }
+    .empty-tip .sub   { font-size: 12px; color: #a0aec0; }
+
+    iframe#preview {
+      border: none; background: #fff;
+      box-shadow: 0 4px 24px rgba(0,0,0,.5);
+      display: block; transition: width .2s, height .2s;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed; bottom: 20px; right: 20px; padding: 10px 18px;
+      border-radius: 6px; font-size: 13px; color: #fff; opacity: 0;
+      transition: opacity .25s; pointer-events: none; z-index: 9999;
+      max-width: 300px; word-break: break-all;
+    }
+    .toast.show    { opacity: 1; }
+    .toast.success { background: #38a169; }
+    .toast.error   { background: #e53e3e; }
+
+    /* 加载动画 */
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .spinner {
+      width: 12px; height: 12px; border: 2px solid #90cdf4;
+      border-top-color: #3182ce; border-radius: 50%;
+      animation: spin .6s linear infinite; display: inline-block;
+    }
+  </style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>🖨 打印预览</h1>
+  <div class="sep"></div>
+  <span class="tip">多页打印 · 每页自动带表头</span>
+  <div class="spacer"></div>
+  <button class="btn btn-preview" id="btnPreview">▶ 预览</button>
+  <button class="btn btn-print"   id="btnPrint"  disabled>🖨 浏览器打印</button>
+  <button class="btn btn-pdf"     id="btnPdf"    disabled>📄 生成PDF</button>
+  <button class="btn btn-silent"  id="btnSilent" disabled>🔇 静默打印</button>
+</div>
+
+<div class="main">
+
+  <!-- 左侧面板 -->
+  <div class="panel">
+
+    <div class="sec-title">模板配置</div>
+
+    <div class="field">
+      <label>打印类型</label>
+      <select id="templateCode">
+        <option value="LAB_REPORT">检验报告 (LAB_REPORT)</option>
+        <option value="PRESCRIPTION">处方单 (PRESCRIPTION)</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>医院编号 <span class="hint">无专属模板自动用 DEFAULT</span></label>
+      <input id="hosnum" value="001">
+    </div>
+
+    <div class="field">
+      <label>
+        数据行数
+        <span class="hint">控制分页效果</span>
+      </label>
+      <input id="rowCount" type="number" min="1" max="200" value="50">
+      <div class="quick-btns">
+        <span class="qbtn" onclick="setCount(10)">10行</span>
+        <span class="qbtn" onclick="setCount(20)">20行</span>
+        <span class="qbtn active" onclick="setCount(50)">50行</span>
+        <span class="qbtn" onclick="setCount(100)">100行</span>
+      </div>
+    </div>
+
+    <div class="info-box">
+      💡 <strong>多页表头原理</strong><br>
+      FreeMarker 生成 <code>&lt;thead&gt;&lt;tbody&gt;</code> 结构，<br>
+      模板 CSS：<code>thead { display: table-header-group }</code><br>
+      浏览器打印时<strong>每页自动重复表头</strong>，<br>
+      不管3页还是5页均如此。
+    </div>
+
+    <div class="sec-title">纸张设置</div>
+
+    <div class="field">
+      <label>纸张大小</label>
+      <select id="paperSize">
+        <option value="A4">A4 (210×297mm)</option>
+        <option value="A5">A5 (148×210mm)</option>
+        <option value="B5">B5 (176×250mm)</option>
+        <option value="Letter">Letter (216×279mm)</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>打印方向</label>
+      <select id="orientation">
+        <option value="portrait">纵向 Portrait</option>
+        <option value="landscape">横向 Landscape</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>页边距</label>
+      <select id="margin">
+        <option value="8mm">极窄 8mm</option>
+        <option value="10mm">窄 10mm</option>
+        <option value="15mm" selected>标准 15mm</option>
+        <option value="20mm">宽 20mm</option>
+      </select>
+    </div>
+
+    <div class="paper-hint" id="paperHint">
+      <span class="icon">📄</span>
+      <span id="paperHintText">A4 纵向，边距 15mm</span>
+    </div>
+
+    <div class="sec-title">静默打印配置</div>
+
+    <div class="field">
+      <label>静默打印通道</label>
+      <select id="silentMode">
+        <option value="backend">Spring 后端（/print/silent-print）</option>
+        <option value="go">Go 本地代理（127.0.0.1:17890）</option>
+        <option value="rust">Rust 本地代理（127.0.0.1:17891）</option>
+      </select>
+    </div>
+
+    <div class="field">
+      <label>
+        打印机名称
+        <span class="hint">CUPS 打印机名</span>
+      </label>
+      <div style="display:flex;gap:5px">
+        <input id="printerName" placeholder="留空=系统默认" style="flex:1">
+        <button class="qbtn" id="btnLoadPrinters" onclick="loadPrinters()" title="加载本机打印机列表">🔄</button>
+      </div>
+      <select id="printerSelect" style="width:100%;margin-top:5px;display:none;padding:6px 8px;border:1px solid #cbd5e0;border-radius:4px;font-size:13px">
+        <option value="">-- 选择打印机 --</option>
+      </select>
+    </div>
+
+    <div class="info-box" style="background:#fff5f0;border-color:#fbd38d;">
+      🔇 <strong>静默打印说明</strong><br>
+      支持三种通道：Spring 后端 / Go 代理 / Rust 代理。<br>
+      均为生成 PDF 后直接发送打印机，<strong>全程无弹窗</strong>。
+    </div>
+
+    <div class="sec-title">预览缩放</div>
+    <div class="field">
+      <label>
+        屏幕缩放
+        <span class="hint">不影响实际打印尺寸</span>
+      </label>
+      <div class="scale-wrap" style="margin-top:4px">
+        <input type="range" id="scaleRange" min="40" max="120" value="75" step="5">
+        <span class="scale-val" id="scaleVal">75%</span>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- 右侧预览区 -->
+  <div class="preview-wrap">
+
+    <div class="preview-toolbar">
+      <span class="status-badge idle" id="statusBadge">
+        <span id="statusIcon">○</span>
+        <span id="statusText">等待预览</span>
+      </span>
+      <div class="toolbar-spacer"></div>
+      <span style="font-size:12px;color:#718096;">预览缩放：</span>
+      <div class="scale-wrap">
+        <input type="range" id="scaleRange2" min="40" max="120" value="75" step="5">
+        <span class="scale-val" id="scaleVal2">75%</span>
+      </div>
+    </div>
+
+    <div class="preview-bg empty" id="previewBg">
+      <div class="empty-tip">
+        <div class="big-icon">📋</div>
+        <div class="title">设置左侧参数，点击「预览」</div>
+        <div class="sub">支持多页打印，每页自动带表头</div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ── 纸张尺寸 ──────────────────────────────────────────────────────────────────
+const PAPER = { A4:{w:210,h:297}, A5:{w:148,h:210}, B5:{w:176,h:250}, Letter:{w:216,h:279} };
+const MM2PX = 3.7795275591;
+const STORAGE_KEY = 'print_settings_v2';
+
+// ── 工具 ──────────────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+
+function toast(msg, type = 'success') {
+  const el = $('toast');
+  el.textContent = msg;
+  el.className = 'toast show ' + type;
+  clearTimeout(el._t);
+  el._t = setTimeout(() => el.className = 'toast', 2800);
+}
+
+function setStatus(state, text) {
+  const badge = $('statusBadge');
+  const icon  = $('statusIcon');
+  const label = $('statusText');
+  badge.className = 'status-badge ' + state;
+  icon.innerHTML  = state === 'loading'
+    ? '<span class="spinner"></span>'
+    : state === 'success' ? '✓' : state === 'error' ? '✕' : '○';
+  label.textContent = text;
+}
+
+// ── 行数快选 ─────────────────────────────────────────────────────────────────
+function setCount(n) {
+  $('rowCount').value = n;
+  document.querySelectorAll('.qbtn').forEach(b => {
+    b.classList.toggle('active', b.textContent === n + '行');
+  });
+  saveSettings();
+}
+
+// ── localStorage ─────────────────────────────────────────────────────────────
+function saveSettings() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      templateCode: $('templateCode').value,
+      hosnum:       $('hosnum').value,
+      rowCount:     $('rowCount').value,
+      paperSize:    $('paperSize').value,
+      orientation:  $('orientation').value,
+      margin:       $('margin').value,
+      scale:        $('scaleRange').value,
+      silentMode:   $('silentMode').value,
+      printerName:  $('printerName').value,
+    }));
+  } catch(e) {}
+}
+
+function loadSettings() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {}; } catch { return {}; }
+}
+
+function applySettings(s) {
+  if (!s || !Object.keys(s).length) return;
+  if (s.templateCode) $('templateCode').value = s.templateCode;
+  if (s.hosnum)       $('hosnum').value        = s.hosnum;
+  if (s.rowCount)     $('rowCount').value       = s.rowCount;
+  if (s.paperSize)    $('paperSize').value      = s.paperSize;
+  if (s.orientation)  $('orientation').value   = s.orientation;
+  if (s.margin)       $('margin').value         = s.margin;
+  if (s.scale) {
+    $('scaleRange').value  = s.scale;
+    $('scaleRange2').value = s.scale;
+    updateScaleLabel();
+  }
+  if (s.silentMode)  $('silentMode').value = s.silentMode;
+  if (s.printerName !== undefined) $('printerName').value = s.printerName;
+}
+
+// ── 纸张提示 ─────────────────────────────────────────────────────────────────
+function updatePaperHint() {
+  const size   = $('paperSize').value;
+  const orient = $('orientation').value === 'portrait' ? '纵向' : '横向';
+  const margin = $('margin').value;
+  $('paperHintText').textContent = `${size} ${orient}，边距 ${margin}`;
+}
+
+// ── 缩放 ─────────────────────────────────────────────────────────────────────
+function updateScaleLabel() {
+  const v = $('scaleRange').value;
+  $('scaleRange2').value = v;
+  $('scaleVal').textContent  = v + '%';
+  $('scaleVal2').textContent = v + '%';
+  resizeIframe();
+}
+function updateScaleLabel2() {
+  const v = $('scaleRange2').value;
+  $('scaleRange').value = v;
+  $('scaleVal').textContent  = v + '%';
+  $('scaleVal2').textContent = v + '%';
+  resizeIframe();
+}
+
+function getIframeDims() {
+  const p  = PAPER[$('paperSize').value] || PAPER.A4;
+  const landscape = $('orientation').value === 'landscape';
+  const scale = parseInt($('scaleRange').value, 10) / 100;
+  return {
+    w: Math.round((landscape ? p.h : p.w) * MM2PX * scale),
+    h: Math.round((landscape ? p.w : p.h) * MM2PX * scale),
+  };
+}
+
+function resizeIframe() {
+  const iframe = $('preview');
+  if (!iframe) return;
+  const { w, h } = getIframeDims();
+  iframe.style.width  = w + 'px';
+  iframe.style.height = h + 'px';
+}
+
+// ── @page 注入 ────────────────────────────────────────────────────────────────
+function buildPageCSS() {
+  const size   = $('paperSize').value;
+  const orient = $('orientation').value;
+  const margin = $('margin').value;
+  return `<style id="__pg__">
+@page {
+  size: ${size} ${orient};
+  margin: ${margin};
+}
+</style>`;
+}
+
+function injectPageCSS(html) {
+  const css = buildPageCSS();
+  const cleaned = html.replace(/<style[^>]*id="__pg__"[\s\S]*?<\/style>/g, '');
+  return cleaned.includes('</head>')
+    ? cleaned.replace('</head>', css + '\n</head>')
+    : css + cleaned;
+}
+
+// ── 预览 ──────────────────────────────────────────────────────────────────────
+async function doPreview() {
+  const templateCode = $('templateCode').value;
+  const hosnum       = $('hosnum').value.trim() || 'DEFAULT';
+  const count        = parseInt($('rowCount').value, 10) || 50;
+
+  $('btnPreview').disabled = true;
+  setStatus('loading', '渲染中…');
+
+  try {
+    const resp = await fetch('/print/preview', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ templateCode, hosnum, params: { count } }),
+    });
+    if (!resp.ok) throw new Error(await resp.text());
+    const { html } = await resp.json();
+    showPreview(html, templateCode, count);
+    saveSettings();
+    toast('渲染成功 · ' + count + ' 行数据');
+  } catch (e) {
+    setStatus('error', '渲染失败');
+    toast('渲染失败：' + e.message, 'error');
+  } finally {
+    $('btnPreview').disabled = false;
+  }
+}
+
+function showPreview(rawHtml, templateCode, count) {
+  const html = injectPageCSS(rawHtml);
+
+  const bg = $('previewBg');
+  bg.classList.remove('empty');
+  bg.innerHTML = '';
+
+  const iframe = document.createElement('iframe');
+  iframe.id    = 'preview';
+  const { w, h } = getIframeDims();
+  Object.assign(iframe.style, {
+    border: 'none', background: '#fff',
+    boxShadow: '0 4px 24px rgba(0,0,0,.5)',
+    width: w + 'px', height: h + 'px',
+  });
+  bg.appendChild(iframe);
+  iframe.srcdoc = html;
+
+  $('btnPrint').disabled = false;
+  $('btnPdf').disabled   = false;
+  $('btnSilent').disabled = false;
+  setStatus('success', `${templateCode} · ${count} 行 · 按「静默打印」可直接发送到打印机`);
+}
+
+// ── 打印 ──────────────────────────────────────────────────────────────────────
+function doPrint() {
+  const iframe = $('preview');
+  if (!iframe) { toast('请先点击预览', 'error'); return; }
+
+  // 打印前更新 @page（万一用户改了纸张设置未重新预览）
+  try {
+    const iDoc = iframe.contentDocument || iframe.contentWindow.document;
+    let pgStyle = iDoc.getElementById('__pg__');
+    if (!pgStyle) {
+      pgStyle = iDoc.createElement('style');
+      pgStyle.id = '__pg__';
+      iDoc.head.appendChild(pgStyle);
+    }
+    pgStyle.textContent = `@page { size: ${$('paperSize').value} ${$('orientation').value}; margin: ${$('margin').value}; }`;
+  } catch(e) {}
+
+  iframe.contentWindow.focus();
+  iframe.contentWindow.print();
+}
+
+// ── 生成 PDF（Puppeteer 服务端） ──────────────────────────────────────────────
+/**
+ * 调用 POST /print/pdf，由服务端 Puppeteer 渲染 PDF。
+ * 修复：使用 <a download> 方式触发下载，避免弹窗拦截；
+ *       浏览器同时会内联预览 PDF（如果配置了 PDF 查看器）。
+ */
+async function doPdf() {
+  const templateCode = $('templateCode').value;
+  const hosnum       = $('hosnum').value.trim() || 'DEFAULT';
+  const count        = parseInt($('rowCount').value, 10) || 50;
+  const paperSize    = $('paperSize').value;
+  const orientation  = $('orientation').value;
+  const margin       = $('margin').value;
+
+  $('btnPdf').disabled = true;
+  $('btnPdf').textContent = '⏳ 生成中…';
+  setStatus('loading', 'Puppeteer 生成 PDF 中…');
+
+  try {
+    const resp = await fetch('/print/pdf', {
+      method:  'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body:    JSON.stringify({ templateCode, hosnum, params: { count }, paperSize, orientation, margin }),
+    });
+
+    if (!resp.ok) {
+      const err = await resp.json().catch(() => ({ error: resp.statusText }));
+      throw new Error(err.error || resp.statusText);
+    }
+
+    const blob = await resp.blob();
+    const url  = URL.createObjectURL(blob);
+
+    // 用 <a> 标签下载，不依赖 window.open（不受弹窗拦截）
+    const a      = document.createElement('a');
+    a.href       = url;
+    a.download   = `${templateCode}_${hosnum}_${Date.now()}.pdf`;
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+
+    setStatus('success', `PDF 已生成 · ${count} 行 · ${paperSize} ${orientation}`);
+    toast(`✅ PDF 已生成并下载（${(blob.size / 1024).toFixed(0)} KB）`);
+
+  } catch (e) {
+    setStatus('error', 'PDF 生成失败');
+    if (e.message.includes('503') || e.message.includes('Puppeteer') || e.message.includes('不可达')) {
+      toast('❌ Puppeteer 服务未启动！运行：cd puppeteer-service && node server.js', 'error');
+    } else {
+      toast('❌ PDF 生成失败：' + e.message, 'error');
+    }
+  } finally {
+    $('btnPdf').disabled = false;
+    $('btnPdf').textContent = '📄 生成PDF';
+  }
+}
+
+// ── 静默打印 ──────────────────────────────────────────────────────────────────
+/**
+ * 服务端生成 PDF → lp 命令推送到打印机 → 显示打印成功提示。
+ * 全程无浏览器打印弹窗。
+ */
+async function doSilentPrint() {
+  const templateCode  = $('templateCode').value;
+  const hosnum        = $('hosnum').value.trim() || 'DEFAULT';
+  const count         = parseInt($('rowCount').value, 10) || 50;
+  const paperSize     = $('paperSize').value;
+  const orientation   = $('orientation').value;
+  const margin        = $('margin').value;
+  const printerName   = $('printerName').value.trim();
+  const modeMeta      = getSilentModeMeta();
+
+  $('btnSilent').disabled = true;
+  $('btnSilent').textContent = '⏳ 打印中…';
+  setStatus('loading', `[${modeMeta.label}] 正在发送到打印机${printerName ? '：' + printerName : '（默认）'}…`);
+
+  try {
+    let resp;
+    if (modeMeta.mode === 'backend') {
+      resp = await fetch('/print/silent-print', {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({
+          templateCode, hosnum,
+          params: { count },
+          paperSize, orientation, margin,
+          printerName: printerName || undefined,
+        }),
+      });
+    } else {
+      resp = await fetch(modeMeta.printUrl, {
+        method:  'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body:    JSON.stringify({
+          url: window.location.origin + '/print/pdf',
+          method: 'POST',
+          json_body: {
+            templateCode, hosnum,
+            params: { count },
+            paperSize, orientation, margin,
+          },
+          printer_name: printerName || undefined,
+        }),
+      });
+    }
+
+    const data = await resp.json();
+
+    if (!resp.ok || data.success === false) {
+      throw new Error(data.error || resp.statusText);
+    }
+
+    const printerLabel = data.printer || printerName || '默认打印机';
+    setStatus('success', `🖨 [${modeMeta.label}] 打印成功 · ${printerLabel} · ${count} 行`);
+
+    // 打印成功大提示
+    showPrintSuccess(printerLabel, data.jobInfo, count, templateCode);
+
+  } catch (e) {
+    setStatus('error', '打印失败');
+    if (e.message.includes('Failed to fetch') || e.message.includes('NetworkError')) {
+      toast(`❌ 无法连接 ${modeMeta.label}，请先启动对应代理`, 'error');
+    } else if (e.message.includes('503') || e.message.includes('Puppeteer') || e.message.includes('不可达')) {
+      toast('❌ Puppeteer 服务未启动！运行：cd puppeteer-service && node server.js', 'error');
+    } else if (e.message.includes('打印机') || e.message.includes('not found')) {
+      toast('❌ ' + e.message, 'error');
+    } else {
+      toast('❌ 打印失败：' + e.message, 'error');
+    }
+  } finally {
+    $('btnSilent').disabled = false;
+    $('btnSilent').textContent = '🔇 静默打印';
+  }
+}
+
+/**
+ * 打印成功后弹出醒目的成功提示框。
+ */
+function showPrintSuccess(printer, jobInfo, count, templateCode) {
+  // 移除旧的提示
+  const old = document.getElementById('printSuccessBox');
+  if (old) old.remove();
+
+  const box = document.createElement('div');
+  box.id = 'printSuccessBox';
+  box.style.cssText = `
+    position:fixed; top:50%; left:50%; transform:translate(-50%,-50%);
+    background:#fff; border-radius:12px; padding:32px 40px;
+    box-shadow:0 8px 48px rgba(0,0,0,.25); z-index:10000;
+    text-align:center; min-width:320px;
+    border-top:4px solid #38a169;
+  `;
+  box.innerHTML = `
+    <div style="font-size:48px;margin-bottom:12px">✅</div>
+    <div style="font-size:18px;font-weight:700;color:#276749;margin-bottom:8px">打印成功</div>
+    <div style="font-size:13px;color:#4a5568;line-height:1.8">
+      <div>打印机：<strong>${printer}</strong></div>
+      <div>内容：${templateCode} · ${count} 行</div>
+      ${jobInfo ? `<div style="font-size:11px;color:#a0aec0;margin-top:4px">${jobInfo}</div>` : ''}
+    </div>
+    <button onclick="document.getElementById('printSuccessBox').remove()"
+      style="margin-top:20px;padding:8px 24px;background:#38a169;color:#fff;border:none;border-radius:6px;cursor:pointer;font-size:14px">
+      确定
+    </button>
+  `;
+  document.body.appendChild(box);
+
+  // 3 秒后自动关闭
+  setTimeout(() => { if (box.parentNode) box.remove(); }, 4000);
+}
+
+// ── 加载本机打印机列表 ────────────────────────────────────────────────────────
+async function loadPrinters() {
+  try {
+    const modeMeta = getSilentModeMeta();
+    const resp = await fetch(modeMeta.printersUrl);
+    if (!resp.ok) throw new Error('服务未响应');
+    const { printers, defaultPrinter } = await resp.json();
+
+    const sel = $('printerSelect');
+    sel.innerHTML = '<option value="">-- 选择打印机 --</option>';
+    printers.forEach(p => {
+      const opt = document.createElement('option');
+      opt.value = opt.textContent = p;
+      if (p === defaultPrinter) opt.textContent += '（默认）';
+      sel.appendChild(opt);
+    });
+
+    if (printers.length > 0) {
+      sel.style.display = 'block';
+      sel.onchange = () => {
+        if (sel.value) $('printerName').value = sel.value;
+      };
+      if (defaultPrinter && !$('printerName').value) {
+        $('printerName').value = defaultPrinter;
+      }
+      toast(`[${modeMeta.label}] 找到 ${printers.length} 台打印机`);
+    } else {
+      toast('未找到打印机（CUPS 中无注册打印机）', 'error');
+    }
+  } catch (e) {
+    toast('无法加载打印机列表：' + e.message, 'error');
+  }
+}
+
+function getSilentModeMeta() {
+  const mode = $('silentMode').value;
+  if (mode === 'go') {
+    return {
+      mode,
+      label: 'Go代理',
+      printersUrl: 'http://127.0.0.1:17890/printers',
+      printUrl: 'http://127.0.0.1:17890/v1/fetch-and-print',
+    };
+  }
+  if (mode === 'rust') {
+    return {
+      mode,
+      label: 'Rust代理',
+      printersUrl: 'http://127.0.0.1:17891/printers',
+      printUrl: 'http://127.0.0.1:17891/v1/fetch-and-print',
+    };
+  }
+  return {
+    mode: 'backend',
+    label: 'Spring后端',
+    printersUrl: '/print/printers',
+    printUrl: '/print/silent-print',
+  };
+}
+
+// ── 事件绑定 ──────────────────────────────────────────────────────────────────
+$('btnPreview').addEventListener('click', doPreview);
+$('btnPrint').addEventListener('click', doPrint);
+$('btnPdf').addEventListener('click', doPdf);
+$('btnSilent').addEventListener('click', doSilentPrint);
+
+$('silentMode').addEventListener('change', saveSettings);
+$('printerName').addEventListener('change', saveSettings);
+
+$('scaleRange').addEventListener('input',  updateScaleLabel);
+$('scaleRange2').addEventListener('input', updateScaleLabel2);
+
+['paperSize','orientation','margin'].forEach(id => {
+  $(id).addEventListener('change', () => { updatePaperHint(); resizeIframe(); saveSettings(); });
+});
+$('templateCode').addEventListener('change', () => { saveSettings(); doPreview(); });
+$('hosnum').addEventListener('change', saveSettings);
+$('rowCount').addEventListener('change', () => {
+  const v = parseInt($('rowCount').value, 10);
+  document.querySelectorAll('.qbtn').forEach(b => {
+    b.classList.toggle('active', b.textContent === v + '行');
+  });
+  saveSettings();
+});
+
+// ── 初始化 ────────────────────────────────────────────────────────────────────
+applySettings(loadSettings());
+updatePaperHint();
+updateScaleLabel();
+
+// 首次自动预览
+doPreview();
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Print Agent</title>
+    <script type="module" src="/src/main.ts"></script>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        margin: 2rem;
+        line-height: 1.5;
+        color: #1a1a1a;
+      }
+      code {
+        background: #f3f3f3;
+        padding: 0.15rem 0.35rem;
+        border-radius: 4px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>打印代理</h1>
+      <p id="port">正在读取端口…</p>
+      <p>
+        本机 HTTP 与 Go 版约定一致：<code>/health</code>、<code>/printers</code>、
+        <code>/v1/print-pdf</code>、<code>/v1/fetch-and-print</code>
+      </p>
+    </main>
+  </body>
+</html>

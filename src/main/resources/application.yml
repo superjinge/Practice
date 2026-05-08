@@ -1,0 +1,15 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: print-framework-demo
+
+# Puppeteer PDF 服务地址（Node.js 微服务，cd puppeteer-service && node server.js）
+print:
+  puppeteer:
+    url: http://localhost:3000
+
+logging:
+  level:
+    org.example: DEBUG

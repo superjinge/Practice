@@ -8,6 +8,7 @@ target/
 .idea/jarRepositories.xml
 .idea/compiler.xml
 .idea/libraries/
+.idea/**
 *.iws
 *.iml
 *.ipr
@@ -36,3 +37,20 @@ build/
 
 ### Mac OS ###
 .DS_Store
+
+### ai
+doc/**
+.specstory/**
+/puppeteer/
+/puppeteer-service/
+
+# Local print agents
+print-agent-tauri/node_modules/
+print-agent-tauri/dist/
+print-agent-tauri/src-tauri/target/
+print-agent-go/print-agent
+print-agent-go/print-agent.exe
+
+# Local AI/Trellis workspace files
+.cursor/
+.trellis/

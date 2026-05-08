@@ -1,0 +1,12 @@
+{
+  "identifier": "default",
+  "description": "打印代理主能力：窗口、托盘、invoke",
+  "windows": ["main"],
+  "permissions": [
+    "core:default",
+    "core:tray:default",
+    "core:menu:default",
+    "core:window:allow-show",
+    "core:window:allow-set-focus"
+  ]
+}
