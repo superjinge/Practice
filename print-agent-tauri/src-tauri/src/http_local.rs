@@ -33,6 +33,7 @@ pub async fn run_server(port: u16, state: AppState) {
 
     let app = Router::new()
         .route("/health", get(health))
+        .route("/ready", get(ready))
         .route("/printers", get(printers))
         .route("/v1/print-pdf", axum::routing::post(print_pdf))
         .route("/v1/fetch-and-print", axum::routing::post(fetch_and_print))
@@ -55,7 +56,62 @@ pub async fn run_server(port: u16, state: AppState) {
 }
 
 async fn health() -> Json<Value> {
-    Json(json!({ "ok": true }))
+    Json(json!({
+        "ok": true,
+        "service": "print-agent-rust",
+        "version": env!("CARGO_PKG_VERSION")
+    }))
+}
+
+async fn ready() -> Response {
+    let mut checks = Vec::new();
+    let mut ok = true;
+
+    match print_job::runtime_readiness() {
+        Ok(_) => checks.push(json!({
+            "name": "print-runtime",
+            "ok": true,
+            "message": "runtime ready"
+        })),
+        Err(e) => {
+            ok = false;
+            checks.push(json!({
+                "name": "print-runtime",
+                "ok": false,
+                "message": e
+            }));
+        }
+    }
+
+    match print_job::list_printers() {
+        Ok((printers, default_printer)) => checks.push(json!({
+            "name": "printers",
+            "ok": true,
+            "count": printers.len(),
+            "defaultPrinter": default_printer
+        })),
+        Err(e) => {
+            ok = false;
+            checks.push(json!({
+                "name": "printers",
+                "ok": false,
+                "message": e
+            }));
+        }
+    }
+
+    let body = Json(json!({
+        "ok": ok,
+        "service": "print-agent-rust",
+        "version": env!("CARGO_PKG_VERSION"),
+        "checks": checks
+    }));
+    let status = if ok {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (status, body).into_response()
 }
 
 async fn printers() -> Result<Json<Value>, ApiError> {
@@ -275,7 +331,10 @@ fn api_err(msg: impl Into<String>) -> ApiError {
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
         logger::warn(&format!("api error code={} msg={}", self.code, self.msg));
-        let body = Json(json!({ "error": self.msg }));
+        let body = Json(json!({
+            "error": self.msg,
+            "errorCode": self.code.as_u16()
+        }));
         (self.code, body).into_response()
     }
 }

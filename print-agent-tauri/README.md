@@ -45,6 +45,15 @@ npm run tauri build
 - 日志文件：`logs/rust-agent.log`
 - 关键日志点：HTTP 启动、`/printers` PowerShell 查询、上游响应判定、Sumatra 调用结果
 
+## 托盘菜单（当前实现）
+
+- `状态：运行中`：展示 Agent 监听地址（`127.0.0.1:PORT`）
+- `打印机管理`：打开系统打印机管理面板
+- `查看日志`：在系统文件管理器中定位日志文件
+- `测试打印`：生成一页测试 PDF 并走本地默认打印机
+- `重启服务`：拉起新进程后退出当前进程
+- `退出`：关闭 Agent
+
 Windows 下 SumatraPDF 查找顺序：
 1. `PRINT_AGENT_SUMATRA`
 2. 程序目录 `./SumatraPDF/SumatraPDF.exe`
@@ -54,9 +63,22 @@ Windows 下 SumatraPDF 查找顺序：
 ## HTTP 接口
 
 - `GET /health`
+- `GET /ready`（运行时依赖与打印机枚举检查）
 - `GET /printers`
 - `POST /v1/print-pdf`（JSON 或 `application/pdf` 原始体，`?printer=` 可选）
 - `POST /v1/fetch-and-print`（请求 Java `POST /print/pdf` 等返回 PDF 的接口，再在本机送打）
+
+错误返回包含：
+
+```json
+{ "error": "...", "errorCode": 500 }
+```
+
+## Browser SDK（初版）
+
+- 文件：`sdk/print-agent-browser.js`
+- 说明：`sdk/README.md`
+- 提供统一能力：`detect / health / ready / printers / printPdf / fetchAndPrint`
 
 ## 图标
 

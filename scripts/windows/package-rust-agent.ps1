@@ -65,7 +65,7 @@ $bat = @"
 setlocal
 cd /d "%~dp0"
 set PRINT_AGENT_PORT=17891
-set PRINT_AGENT_BACKEND=http://127.0.0.1:18080
+set PRINT_AGENT_BACKEND=http://127.0.0.1:8080
 set LOG_DIR=%~dp0logs
 if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
 set LAUNCH_LOG=%LOG_DIR%\rust-agent-launcher.log
@@ -106,7 +106,7 @@ exeCmd = Chr(34) & base & "\rust-agent.exe" & Chr(34)
 ws.CurrentDirectory = base
 Set env = ws.Environment("PROCESS")
 env("PRINT_AGENT_PORT") = "17891"
-env("PRINT_AGENT_BACKEND") = "http://127.0.0.1:18080"
+env("PRINT_AGENT_BACKEND") = "http://127.0.0.1:8080"
 ws.Run "cmd.exe /c taskkill /F /IM rust-agent.exe >nul 2>nul", 0, True
 lf.WriteLine Now & " run: taskkill rust-agent.exe"
 ws.Run exeCmd, 0, False

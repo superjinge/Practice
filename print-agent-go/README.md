@@ -28,8 +28,13 @@ go build -o print-agent .
 | 变量 | 含义 | 默认 |
 |------|------|------|
 | `PRINT_AGENT_PORT` | 监听端口 | `17890` |
-| `PRINT_AGENT_BACKEND` | 解析相对 `url` 时的 Java 根地址 | `http://127.0.0.1:8080` |
+| `PRINT_AGENT_BACKEND` | 解析相对 `url` 时的上游根地址（仅当 `fetch-and-print` 里 `url` 不是 `http(s)://` 完整 URL） | `http://127.0.0.1:8080` |
 | `PRINT_AGENT_SUMATRA` | Windows 下 SumatraPDF 可执行文件路径 | 可选（未设置则自动找内置/系统 PATH） |
+
+### `PRINT_AGENT_BACKEND` 与跨机部署
+
+Agent 跑在**客户端机器 B** 上，只负责本地打印。若业务在**服务器 A**，页面在 B 的浏览器里打开时，`fetch-and-print` 请求体里应使用**完整 URL**（例如 `https://his.example.com/print/pdf` 或 `http://192.168.1.10:8080/print/pdf`），此时 Agent **不会**去连 `127.0.0.1:8080`，`PRINT_AGENT_BACKEND` 对该次请求无影响。  
+只有当你传**相对路径**（如 `print/pdf`）时，才会用 `PRINT_AGENT_BACKEND` 拼成完整地址；那时应把环境变量配成**真实可达**的业务根地址（例如内网 IP 或域名），而不是写死本机 `127.0.0.1`，除非 Spring 确实跑在 B 上。
 
 ## 日志
 
@@ -45,7 +50,8 @@ Windows 下 SumatraPDF 查找顺序：
 
 ## HTTP 接口
 
-- `GET /health` → `{ "ok": true }`
+- `GET /health` → `{ "ok": true, "service": "print-agent-go", "version": "..." }`
+- `GET /ready` → 运行时与打印机枚举检查（与 Rust 端语义对齐）
 - `GET /printers` → `{ "printers": [...], "defaultPrinter": "..." }`
 - `POST /v1/print-pdf`  
   - JSON：`{ "pdf_base64": "...", "printer_name": "可选" }`  

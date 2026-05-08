@@ -23,3 +23,11 @@ func PrintPDF(path string, printerName string) error {
 	}
 	return nil
 }
+
+func RuntimeReadiness() error {
+	check := exec.Command("sh", "-c", "command -v lp >/dev/null 2>&1 && command -v lpstat >/dev/null 2>&1")
+	if err := check.Run(); err != nil {
+		return fmt.Errorf("未检测到 lp/lpstat，请先安装并配置 CUPS")
+	}
+	return nil
+}

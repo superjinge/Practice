@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/example/print-agent-go/internal/buildinfo"
 	"github.com/example/print-agent-go/internal/printjob"
 )
 
@@ -29,6 +30,7 @@ func Start(ctx context.Context, opt Options) error {
 	log.Printf("[server] starting on 127.0.0.1:%d backend=%s", opt.Port, opt.BackendBase)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/health", cors(JSONHandler(health)))
+	mux.HandleFunc("/ready", cors(JSONHandler(ready)))
 	mux.HandleFunc("/printers", cors(JSONHandler(printers)))
 	mux.HandleFunc("/v1/print-pdf", cors(printPDFHandler))
 	mux.HandleFunc("/v1/fetch-and-print", cors(fetchAndPrintHandler(opt)))
@@ -82,7 +84,61 @@ func health(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
 		return
 	}
-	_, _ = w.Write([]byte(`{"ok":true}`))
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      true,
+		"service": "print-agent-go",
+		"version": buildinfo.Version,
+	})
+}
+
+func ready(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+		return
+	}
+	checks := make([]map[string]any, 0, 2)
+	ok := true
+
+	if err := printjob.RuntimeReadiness(); err != nil {
+		ok = false
+		checks = append(checks, map[string]any{
+			"name":    "print-runtime",
+			"ok":      false,
+			"message": err.Error(),
+		})
+	} else {
+		checks = append(checks, map[string]any{
+			"name":    "print-runtime",
+			"ok":      true,
+			"message": "runtime ready",
+		})
+	}
+
+	if list, def, err := printjob.ListPrinters(); err != nil {
+		ok = false
+		checks = append(checks, map[string]any{
+			"name":    "printers",
+			"ok":      false,
+			"message": err.Error(),
+		})
+	} else {
+		checks = append(checks, map[string]any{
+			"name":           "printers",
+			"ok":             true,
+			"count":          len(list),
+			"defaultPrinter": def,
+		})
+	}
+
+	if !ok {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"ok":      ok,
+		"service": "print-agent-go",
+		"version": buildinfo.Version,
+		"checks":  checks,
+	})
 }
 
 func printers(w http.ResponseWriter, r *http.Request) {
@@ -262,7 +318,10 @@ func fetchAndPrintHandler(opt Options) http.HandlerFunc {
 func writeErr(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": msg})
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"error":     msg,
+		"errorCode": code,
+	})
 }
 
 func normalizePDFPayload(raw []byte) ([]byte, error) {

@@ -158,3 +158,8 @@ func resolveSumatra() (string, error) {
 	}
 	return "", fmt.Errorf("Windows 静默打印未找到 SumatraPDF.exe。已尝试: %s。请内置到程序目录（SumatraPDF/SumatraPDF.exe）或设置 PRINT_AGENT_SUMATRA", strings.Join(tried, "; "))
 }
+
+func RuntimeReadiness() error {
+	_, err := resolveSumatra()
+	return err
+}

@@ -370,3 +370,29 @@ pub fn print_pdf_bytes(data: &[u8], printer_name: Option<&str>) -> Result<(), St
     print_pdf_path(&path, printer_name)?;
     Ok(())
 }
+
+pub fn runtime_readiness() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let _ = resolve_sumatra_path()?;
+        return Ok(());
+    }
+
+    #[cfg(unix)]
+    {
+        let out = Command::new("sh")
+            .args([
+                "-c",
+                "command -v lp >/dev/null 2>&1 && command -v lpstat >/dev/null 2>&1",
+            ])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err("未检测到 lp/lpstat，请先安装并配置 CUPS".into());
+        }
+        return Ok(());
+    }
+
+    #[allow(unreachable_code)]
+    Err("unsupported platform".into())
+}

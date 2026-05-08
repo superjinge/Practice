@@ -22,7 +22,8 @@ Push-Location $goRoot
 go mod tidy
 
 Write-Host "[2/4] build print-agent.exe..."
-go build -ldflags "-H=windowsgui" -o (Join-Path $OutputDir "print-agent.exe") .
+$ver = "0.1.0"
+go build -ldflags "-H=windowsgui -X github.com/example/print-agent-go/internal/buildinfo.Version=$ver" -o (Join-Path $OutputDir "print-agent.exe") .
 Pop-Location
 
 if (![string]::IsNullOrWhiteSpace($SumatraExe)) {
@@ -43,7 +44,7 @@ $bat = @"
 setlocal
 cd /d "%~dp0"
 set PRINT_AGENT_PORT=17890
-set PRINT_AGENT_BACKEND=http://127.0.0.1:18080
+set PRINT_AGENT_BACKEND=http://127.0.0.1:8080
 set LOG_DIR=%~dp0logs
 if not exist "%LOG_DIR%" mkdir "%LOG_DIR%"
 set LAUNCH_LOG=%LOG_DIR%\go-agent-launcher.log
@@ -84,7 +85,7 @@ exeCmd = Chr(34) & base & "\print-agent.exe" & Chr(34)
 ws.CurrentDirectory = base
 Set env = ws.Environment("PROCESS")
 env("PRINT_AGENT_PORT") = "17890"
-env("PRINT_AGENT_BACKEND") = "http://127.0.0.1:18080"
+env("PRINT_AGENT_BACKEND") = "http://127.0.0.1:8080"
 ws.Run "cmd.exe /c taskkill /F /IM print-agent.exe >nul 2>nul", 0, True
 lf.WriteLine Now & " run: taskkill print-agent.exe"
 ws.Run exeCmd, 0, False
