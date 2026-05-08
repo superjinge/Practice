@@ -10,37 +10,40 @@ if ([string]::IsNullOrWhiteSpace($OutputDir)) {
   $OutputDir = Join-Path $ProjectRoot "dist\rust-agent-win"
 }
 
-$rustRoot = Join-Path $ProjectRoot "print-agent-tauri\src-tauri"
+$tauriRoot = Join-Path $ProjectRoot "print-agent-tauri"
+$rustRoot = Join-Path $tauriRoot "src-tauri"
 if (!(Test-Path $rustRoot)) {
   throw "未找到目录: $rustRoot"
 }
 
 New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null
 
-Write-Host "[1/4] cargo build --release --bin server_only..."
+if ($env:OS -ne "Windows_NT") {
+  throw "托盘版 rust-agent 需在 Windows 上构建（需 npm 构建前端 + WebView2 运行时）。无托盘纯 HTTP 版可改用: cargo build --release --no-default-features --bin server_only"
+}
+
+Write-Host "[1/5] npm ci + build frontend (dist)..."
+Push-Location $tauriRoot
+if (!(Test-Path "package-lock.json")) {
+  throw "未找到 print-agent-tauri\package-lock.json"
+}
+npm ci
+npm run build
+Pop-Location
+
+Write-Host "[2/5] cargo build --release (Tauri 托盘 + HTTP)..."
 Push-Location $rustRoot
 $env:RUSTFLAGS="-C target-feature=+crt-static"
-$target = ""
-if ($env:OS -eq "Windows_NT") {
-  cargo build --release --no-default-features --bin server_only
-  $target = "native"
-} else {
-  cargo build --release --no-default-features --bin server_only --target x86_64-pc-windows-gnu
-  $target = "x86_64-pc-windows-gnu"
-}
+cargo build --release
 $env:RUSTFLAGS=""
 Pop-Location
 
-if ($target -eq "native") {
-  $exeSrc = Join-Path $rustRoot "target\release\server_only.exe"
-} else {
-  $exeSrc = Join-Path $rustRoot "target\x86_64-pc-windows-gnu\release\server_only.exe"
-}
+$exeSrc = Join-Path $rustRoot "target\release\print-agent-tauri.exe"
 if (!(Test-Path $exeSrc)) {
   throw "构建成功但未找到: $exeSrc"
 }
 
-Write-Host "[2/4] copy rust-agent.exe..."
+Write-Host "[3/5] copy rust-agent.exe..."
 $exeDst = Join-Path $OutputDir "rust-agent.exe"
 Copy-Item -Force $exeSrc $exeDst
 
@@ -48,15 +51,15 @@ if (![string]::IsNullOrWhiteSpace($SumatraExe)) {
   if (!(Test-Path $SumatraExe)) {
     throw "未找到 SumatraPDF.exe: $SumatraExe"
   }
-  Write-Host "[3/4] copy embedded SumatraPDF..."
+  Write-Host "[4/5] copy embedded SumatraPDF..."
   $sumatraDir = Join-Path $OutputDir "SumatraPDF"
   New-Item -ItemType Directory -Force -Path $sumatraDir | Out-Null
   Copy-Item -Force $SumatraExe (Join-Path $sumatraDir "SumatraPDF.exe")
 } else {
-  Write-Host "[3/4] skip Sumatra copy (未提供 -SumatraExe)"
+  Write-Host "[4/5] skip Sumatra copy (未提供 -SumatraExe)"
 }
 
-Write-Host "[4/4] generate start-rust-agent.bat..."
+Write-Host "[5/5] generate start-rust-agent.bat..."
 $bat = @"
 @echo off
 setlocal

@@ -8,8 +8,6 @@ use std::sync::atomic::{AtomicU16, Ordering};
 use std::thread;
 
 #[cfg(feature = "desktop-app")]
-use tauri::Manager;
-#[cfg(feature = "desktop-app")]
 use tauri::menu::{Menu, MenuItem};
 #[cfg(feature = "desktop-app")]
 use tauri::tray::TrayIconBuilder;
@@ -26,6 +24,11 @@ fn agent_port() -> u16 {
 #[cfg(feature = "desktop-app")]
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    crate::logger::init("rust-agent.log");
+    std::panic::set_hook(Box::new(|info| {
+        crate::logger::error(&format!("panic: {info}"));
+    }));
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![agent_port])
         .setup(|app| {
@@ -38,6 +41,10 @@ pub fn run() {
 
             let backend = std::env::var("PRINT_AGENT_BACKEND")
                 .unwrap_or_else(|_| "http://127.0.0.1:8080".into());
+
+            crate::logger::info(&format!(
+                "desktop tray agent starting on 127.0.0.1:{port}, backend={backend}"
+            ));
 
             let client = reqwest::Client::builder()
                 .connect_timeout(std::time::Duration::from_secs(10))
@@ -60,25 +67,20 @@ pub fn run() {
                 });
             });
 
-            let show = MenuItem::with_id(app, "show", "打开窗口", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let menu = Menu::with_items(app, &[&quit])?;
 
-            let _tray = TrayIconBuilder::new()
-                .menu(&menu)
-                .tooltip("打印代理（HTTP 端口见 PRINT_AGENT_PORT）")
+            let tooltip = format!("打印代理 · 127.0.0.1:{port}");
+            let mut tray = TrayIconBuilder::new().menu(&menu).tooltip(&tooltip);
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            let _tray = tray
                 .show_menu_on_left_click(true)
-                .on_menu_event(|app, event| match event.id().as_ref() {
-                    "quit" => {
+                .on_menu_event(|app, event| {
+                    if event.id().as_ref() == "quit" {
                         app.exit(0);
                     }
-                    "show" => {
-                        if let Some(w) = app.get_webview_window("main") {
-                            let _ = w.show();
-                            let _ = w.set_focus();
-                        }
-                    }
-                    _ => {}
                 })
                 .build(app)?;
 

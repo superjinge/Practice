@@ -4,6 +4,8 @@ version = "0.1.0"
 description = "Local print agent (Tauri 2 + Axum)"
 authors = ["example"]
 edition = "2021"
+# 与 src/bin/server_only 共存时，确保 tauri build / cargo run 使用桌面壳而非无托盘二进制
+default-run = "print-agent-tauri"
 
 [features]
 default = ["desktop-app"]
