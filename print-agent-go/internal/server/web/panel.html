@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HIS Print Agent</title>
+  <style>
+    :root { --bg: #0f1419; --card: #1a2332; --text: #e6edf3; --muted: #8b9cb3; --ok: #3fb950; --bad: #f85149; --line: #30363d; --btn: #238636; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, "Segoe UI", sans-serif; margin: 0; background: var(--bg); color: var(--text); min-height: 100vh; }
+    .wrap { max-width: 560px; margin: 0 auto; padding: 20px 16px 32px; }
+    h1 { font-size: 1.1rem; font-weight: 600; margin: 0 0 16px; letter-spacing: 0.02em; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+    .label { color: var(--muted); font-size: 0.8rem; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+    .dot.ok { background: var(--ok); }
+    .dot.bad { background: var(--bad); }
+    .dot.warn { background: #d29922; }
+    ul { list-style: none; padding: 0; margin: 12px 0 0; }
+    li { border-top: 1px solid var(--line); padding: 12px 0; }
+    li:first-child { border-top: none; padding-top: 0; }
+    .pname { font-weight: 600; }
+    .badge { font-size: 0.7rem; color: var(--ok); margin-left: 8px; }
+    .meta { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+    button { cursor: pointer; border: none; border-radius: 6px; padding: 8px 14px; font-size: 0.85rem; }
+    .btn-primary { background: var(--btn); color: #fff; }
+    .btn-secondary { background: #21262d; color: var(--text); border: 1px solid var(--line); }
+    .btn-small { padding: 4px 10px; font-size: 0.75rem; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .checks { font-size: 0.8rem; margin-top: 10px; }
+    .check { margin: 6px 0; padding-left: 8px; border-left: 3px solid var(--line); }
+    .check.pass { border-left-color: var(--ok); }
+    .check.fail { border-left-color: var(--bad); }
+    pre { background: #010409; border: 1px solid var(--line); border-radius: 6px; padding: 10px; font-size: 0.72rem; overflow: auto; max-height: 180px; color: var(--muted); }
+    .err { color: var(--bad); font-size: 0.85rem; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>HIS Print Agent · 诊断面板</h1>
+
+    <div class="card">
+      <div class="row">
+        <div>
+          <span class="label">服务状态</span>
+          <div id="svcLine" style="margin-top:6px"><span class="dot warn"></span><span id="svcText">检测中…</span></div>
+        </div>
+        <div style="text-align:right">
+          <span class="label">Agent 版本</span>
+          <div id="verLine" style="margin-top:6px;font-weight:600">—</div>
+        </div>
+      </div>
+      <div class="meta" id="cfgLine" style="margin-top:10px"></div>
+      <div class="checks" id="checks"></div>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <span class="label" style="align-self:center">打印机列表</span>
+        <button type="button" class="btn-secondary btn-small" id="btnRefresh">刷新列表</button>
+      </div>
+      <ul id="printerList"></ul>
+      <div class="err" id="printerErr" hidden></div>
+    </div>
+
+    <div class="card">
+      <span class="label">原始 JSON（便于排障）</span>
+      <pre id="raw">加载中…</pre>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="btn-primary" id="btnRefreshAll">全部刷新</button>
+    </div>
+    <p class="meta" style="margin-top:16px">说明：本页由 Agent 内置 HTTP 提供，不调用系统「打印机设置」。单台打印机「测试打印」走本机 <code>/v1/test-print</code>。</p>
+  </div>
+
+  <script>
+    const $ = (id) => document.getElementById(id);
+
+    async function loadAll() {
+      $('raw').textContent = '请求中…';
+      $('printerErr').hidden = true;
+
+      let health = {};
+      let readyRes = null;
+      let readyJson = {};
+      let cfg = {};
+      let printers = [];
+
+      try {
+        const [h, r, c, p] = await Promise.all([
+          fetch('/health').then((x) => x.json()),
+          fetch('/ready'),
+          fetch('/v1/runtime-config').then((x) => x.json()).catch(() => ({})),
+          fetch('/printers').then((x) => x.json()),
+        ]);
+        health = h;
+        readyRes = r;
+        readyJson = await r.json();
+        cfg = c;
+        printers = p;
+      } catch (e) {
+        $('svcLine').innerHTML = '<span class="dot bad"></span><span id="svcText">无法连接本 Agent HTTP</span>';
+        $('raw').textContent = String(e);
+        return;
+      }
+
+      const readyOk = readyRes.ok && readyJson.ok === true;
+      $('svcLine').innerHTML = readyOk
+        ? '<span class="dot ok"></span><span id="svcText">运行中</span>'
+        : '<span class="dot bad"></span><span id="svcText">未就绪（见下方检查项）</span>';
+
+      $('verLine').textContent = health.version || health.service || '—';
+      const port = cfg.port != null ? cfg.port : location.port;
+      const backend = cfg.backendBase || '（仅相对 URL 拉取 PDF 时使用）';
+      $('cfgLine').textContent = '监听: 127.0.0.1:' + port + ' · PRINT_AGENT_BACKEND: ' + backend;
+
+      const ch = $('checks');
+      ch.innerHTML = '';
+      (readyJson.checks || []).forEach(function (c) {
+        const div = document.createElement('div');
+        div.className = 'check ' + (c.ok ? 'pass' : 'fail');
+        let t = (c.name || '') + ': ' + (c.ok ? '正常' : (c.message || '失败'));
+        if (c.count != null) t += ' · 打印机数 ' + c.count;
+        if (c.defaultPrinter) t += ' · 默认「' + c.defaultPrinter + '」';
+        div.textContent = t;
+        ch.appendChild(div);
+      });
+
+      const list = printers.printers || [];
+      const def = printers.defaultPrinter || '';
+      const ul = $('printerList');
+      ul.innerHTML = '';
+      if (!list.length) {
+        const li = document.createElement('li');
+        li.className = 'meta';
+        li.textContent = '未检测到打印机（或枚举失败）';
+        ul.appendChild(li);
+      } else {
+        list.forEach(function (name) {
+          const li = document.createElement('li');
+          const isDef = name === def;
+          li.innerHTML =
+            '<div class="row" style="margin:0">' +
+            '<div><span class="pname">● ' + escapeHtml(name) + '</span>' +
+            (isDef ? '<span class="badge">默认</span>' : '') +
+            '<div class="meta">状态：已枚举（在线状态以驱动为准）</div></div>' +
+            '<button type="button" class="btn-secondary btn-small" data-p="' + escapeAttr(name) + '">测试打印</button></div>';
+          ul.appendChild(li);
+        });
+        ul.querySelectorAll('button[data-p]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            testPrint(btn.getAttribute('data-p'));
+          });
+        });
+      }
+
+      $('raw').textContent = JSON.stringify({ health: health, ready: readyJson, runtimeConfig: cfg, printers: printers }, null, 2);
+    }
+
+    function escapeHtml(s) {
+      return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    function escapeAttr(s) {
+      return String(s).replace(/"/g, '&quot;');
+    }
+
+    async function testPrint(printerName) {
+      try {
+        const body = { printer_name: printerName || undefined };
+        const r = await fetch('/v1/test-print', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+        const j = await r.json();
+        if (!r.ok) throw new Error(j.error || r.statusText);
+        alert('已提交测试打印：' + (printerName || '默认打印机'));
+      } catch (e) {
+        alert('测试打印失败：' + e.message);
+      }
+    }
+
+    $('btnRefresh').addEventListener('click', async function () {
+      try {
+        const p = await fetch('/printers').then((x) => x.json());
+        const list = p.printers || [];
+        const def = p.defaultPrinter || '';
+        const ul = $('printerList');
+        ul.innerHTML = '';
+        list.forEach(function (name) {
+          const isDef = name === def;
+          const li = document.createElement('li');
+          li.innerHTML =
+            '<div class="row" style="margin:0">' +
+            '<div><span class="pname">● ' + escapeHtml(name) + '</span>' +
+            (isDef ? '<span class="badge">默认</span>' : '') +
+            '<div class="meta">状态：已枚举</div></div>' +
+            '<button type="button" class="btn-secondary btn-small" data-p="' + escapeAttr(name) + '">测试打印</button></div>';
+          ul.appendChild(li);
+        });
+        ul.querySelectorAll('button[data-p]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            testPrint(btn.getAttribute('data-p'));
+          });
+        });
+      } catch (e) {
+        $('printerErr').textContent = String(e.message || e);
+        $('printerErr').hidden = false;
+      }
+    });
+
+    $('btnRefreshAll').addEventListener('click', loadAll);
+    loadAll();
+  </script>
+</body>
+</html>

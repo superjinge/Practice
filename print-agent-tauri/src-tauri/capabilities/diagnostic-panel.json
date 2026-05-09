@@ -1,0 +1,11 @@
+{
+  "identifier": "diagnostic-panel",
+  "description": "内嵌诊断 WebView：加载本机 Agent /ui",
+  "windows": ["diagnostic"],
+  "permissions": [
+    "core:default",
+    "core:webview:allow-create-webview-window",
+    "core:window:allow-show",
+    "core:window:allow-set-focus"
+  ]
+}

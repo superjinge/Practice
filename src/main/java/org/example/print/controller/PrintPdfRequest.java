@@ -10,8 +10,9 @@ import java.util.Map;
 /**
  * PDF 生成请求体。
  *
- * <p>在 {@link PrintPreviewRequest} 的基础上额外携带 PDF 排版参数，
- * 这些参数会原样透传给 Puppeteer 服务控制最终输出效果。</p>
+ * <p>在 {@link PrintPreviewRequest} 的基础上额外携带 PDF 排版参数。
+ * 当前统一 HTML→PDF 接口仅接收 HTML，版面请优先在模板 CSS（如 {@code @page}）中控制；
+ * 下列字段保留供前端与后续扩展使用。</p>
  */
 @Data
 @NoArgsConstructor

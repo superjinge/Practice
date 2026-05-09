@@ -17,6 +17,7 @@ import (
 
 	"github.com/example/print-agent-go/internal/buildinfo"
 	"github.com/example/print-agent-go/internal/printjob"
+	"github.com/example/print-agent-go/internal/testpdf"
 )
 
 // Options for the local HTTP server.
@@ -34,6 +35,9 @@ func Start(ctx context.Context, opt Options) error {
 	mux.HandleFunc("/printers", cors(JSONHandler(printers)))
 	mux.HandleFunc("/v1/print-pdf", cors(printPDFHandler))
 	mux.HandleFunc("/v1/fetch-and-print", cors(fetchAndPrintHandler(opt)))
+	mux.HandleFunc("/ui", cors(servePanel))
+	mux.HandleFunc("/v1/runtime-config", cors(JSONHandler(runtimeConfigHandler(opt))))
+	mux.HandleFunc("/v1/test-print", cors(testPrintHandler(opt)))
 
 	addr := "127.0.0.1:" + strconv.Itoa(opt.Port)
 	srv := &http.Server{
@@ -76,6 +80,51 @@ func JSONHandler(fn func(http.ResponseWriter, *http.Request)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		fn(w, r)
+	}
+}
+
+func servePanel(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	_, _ = w.Write(panelHTML)
+}
+
+func runtimeConfigHandler(opt Options) func(http.ResponseWriter, *http.Request) {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, `{"error":"method not allowed"}`, http.StatusMethodNotAllowed)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"port":        opt.Port,
+			"backendBase": opt.BackendBase,
+			"service":     "print-agent-go",
+		})
+	}
+}
+
+type testPrintBody struct {
+	PrinterName string `json:"printer_name"`
+}
+
+func testPrintHandler(opt Options) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		if r.Method != http.MethodPost {
+			writeErr(w, http.StatusMethodNotAllowed, "method not allowed")
+			return
+		}
+		var body testPrintBody
+		_ = json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&body)
+		raw := testpdf.OnePage("Print Agent Test Page", opt.Port)
+		if err := printPDFBytes(raw, body.PrinterName); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "printer": body.PrinterName})
 	}
 }
 

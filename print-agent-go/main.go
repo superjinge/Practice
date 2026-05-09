@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,12 +16,19 @@ import (
 
 	"github.com/example/print-agent-go/internal/printjob"
 	"github.com/example/print-agent-go/internal/server"
+	"github.com/example/print-agent-go/internal/testpdf"
 	"github.com/example/print-agent-go/internal/trayicon"
 	"github.com/getlantern/systray"
 )
 
 func main() {
 	setupLogging()
+	p, _ := readConfig()
+	if err := ensurePortAvailable(p); err != nil {
+		log.Printf("startup blocked: %v", err)
+		notifyStartupError(err.Error())
+		return
+	}
 	if noTrayMode() {
 		runServerOnly()
 		return
@@ -76,7 +84,7 @@ func onReady() {
 	}
 	mStatus := systray.AddMenuItem("状态：运行中 (127.0.0.1:"+strconv.Itoa(port)+")", "当前服务状态")
 	mStatus.Disable()
-	mPrinter := systray.AddMenuItem("打印机管理", "打开系统打印机管理")
+	mPanel := systray.AddMenuItem("诊断面板", "打开内置诊断页面")
 	mLogs := systray.AddMenuItem("查看日志", "打开日志文件位置")
 	mTest := systray.AddMenuItem("测试打印", "打印一页测试页")
 	mRestart := systray.AddMenuItem("重启服务", "重启打印代理")
@@ -84,9 +92,9 @@ func onReady() {
 	go func() {
 		for {
 			select {
-			case <-mPrinter.ClickedCh:
-				if err := openPrinterManagement(); err != nil {
-					log.Printf("open printer manage failed: %v", err)
+			case <-mPanel.ClickedCh:
+				if err := openDiagnosticPanel(port); err != nil {
+					log.Printf("open diagnostic panel failed: %v", err)
 				}
 			case <-mLogs.ClickedCh:
 				if err := openInFileManager(logFilePath()); err != nil {
@@ -149,14 +157,15 @@ func runServerOnly() {
 	}
 }
 
-func openPrinterManagement() error {
+func openDiagnosticPanel(hostPort int) error {
+	url := fmt.Sprintf("http://127.0.0.1:%d/ui", hostPort)
 	switch runtime.GOOS {
 	case "windows":
-		return exec.Command("control", "printers").Start()
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 	case "darwin":
-		return exec.Command("open", "x-apple.systempreferences:com.apple.preference.printers").Start()
+		return exec.Command("open", url).Start()
 	case "linux":
-		return exec.Command("xdg-open", "settings://printers").Start()
+		return exec.Command("xdg-open", url).Start()
 	default:
 		return fmt.Errorf("unsupported platform")
 	}
@@ -202,8 +211,7 @@ func printTestPage(localPort int) error {
 	defer os.Remove(path)
 	defer file.Close()
 
-	content := fmt.Sprintf("Print Agent Test Page\\nLocalhost API: 127.0.0.1:%d", localPort)
-	pdf := buildSimplePDF(content)
+	pdf := testpdf.OnePage("Print Agent Test Page", localPort)
 	if _, err := file.Write(pdf); err != nil {
 		return err
 	}
@@ -213,28 +221,22 @@ func printTestPage(localPort int) error {
 	return printjob.PrintPDF(path, "")
 }
 
-func buildSimplePDF(line string) []byte {
-	esc := strings.NewReplacer("\\", "\\\\", "(", "\\(", ")", "\\)").Replace(line)
-	stream := "BT\n/F1 20 Tf\n36 780 Td\n(" + esc + ") Tj\nET\n"
-	obj1 := "<< /Type /Catalog /Pages 2 0 R >>"
-	obj2 := "<< /Type /Pages /Kids [3 0 R] /Count 1 >>"
-	obj3 := "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
-	obj4 := fmt.Sprintf("<< /Length %d >>\nstream\n%sendstream", len(stream), stream)
-	obj5 := "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
-	objects := []string{obj1, obj2, obj3, obj4, obj5}
+func ensurePortAvailable(p int) error {
+	ln, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p))
+	if err != nil {
+		return fmt.Errorf("端口 %d 已被占用，请先关闭旧实例后重试", p)
+	}
+	_ = ln.Close()
+	return nil
+}
 
-	out := []byte("%PDF-1.4\n")
-	offsets := []int{0}
-	for i, obj := range objects {
-		offsets = append(offsets, len(out))
-		out = append(out, []byte(fmt.Sprintf("%d 0 obj\n%s\nendobj\n", i+1, obj))...)
+func notifyStartupError(msg string) {
+	if runtime.GOOS != "darwin" {
+		return
 	}
-	startXref := len(out)
-	out = append(out, []byte(fmt.Sprintf("xref\n0 %d\n", len(objects)+1))...)
-	out = append(out, []byte("0000000000 65535 f \n")...)
-	for _, off := range offsets[1:] {
-		out = append(out, []byte(fmt.Sprintf("%010d 00000 n \n", off))...)
-	}
-	out = append(out, []byte(fmt.Sprintf("trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n", len(objects)+1, startXref))...)
-	return out
+	script := fmt.Sprintf(
+		`display alert "Go Print Agent 启动失败" message "%s" as critical`,
+		strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(msg),
+	)
+	_ = exec.Command("osascript", "-e", script).Start()
 }

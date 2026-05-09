@@ -1,14 +1,14 @@
 server:
-  port: 8080
+  port: 8081
 
 spring:
   application:
     name: print-framework-demo
 
-# Puppeteer PDF 服务地址（Node.js 微服务，cd puppeteer-service && node server.js）
+# 统一 EMR HTML→PDF（POST JSON {"html":"..."}）
 print:
-  puppeteer:
-    url: http://localhost:3000
+  emr-print:
+    html-to-pdf-url: http://172.16.8.31:49090/emr-print/htmlToPdf
 
 logging:
   level:

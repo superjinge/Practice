@@ -23,6 +23,26 @@ go mod tidy
 go build -o print-agent .
 ```
 
+## macOS 安装包（DMG）
+
+仓库默认只提供了 Windows 打包脚本；如果你直接分发 `.app` 或普通目录，安装界面不会显示 `Applications` 文件夹。  
+可使用下面脚本生成带 `Applications` 快捷方式的标准 DMG：
+
+```bash
+./scripts/macos/package-go-agent.sh
+```
+
+可选覆盖参数（用于 CI 或发版）：
+
+- `APP_VERSION`：覆盖 `CFBundleShortVersionString`（默认自动用 `git describe --tags --always --dirty`）
+- `APP_BUILD_NUMBER`：覆盖 `CFBundleVersion`（默认自动用 `git rev-list --count HEAD`）
+- `ICON_SOURCE`：覆盖图标来源（默认 `print-agent-tauri/src-tauri/icons/icon.icns`，存在则自动注入到 app）
+
+输出产物：
+
+- `dist/go-agent-macos/Go Print Agent.app`
+- `dist/go-agent-macos/go-print-agent-macos.dmg`
+
 ## 环境变量
 
 | 变量 | 含义 | 默认 |

@@ -15,9 +15,13 @@ use std::thread;
 use tauri::menu::{Menu, MenuItem};
 #[cfg(feature = "desktop-app")]
 use tauri::tray::TrayIconBuilder;
+#[cfg(feature = "desktop-app")]
+use tauri::webview::WebviewWindowBuilder;
+#[cfg(feature = "desktop-app")]
+use tauri::{Manager, WebviewUrl};
 
 #[cfg(feature = "desktop-app")]
-static AGENT_PORT: AtomicU16 = AtomicU16::new(17890);
+static AGENT_PORT: AtomicU16 = AtomicU16::new(17891);
 #[cfg(feature = "desktop-app")]
 const LOG_FILE_NAME: &str = "rust-agent.log";
 
@@ -42,7 +46,7 @@ pub fn run() {
                 .ok()
                 .and_then(|s| s.parse().ok())
                 .filter(|p| *p > 0)
-                .unwrap_or(17890);
+                .unwrap_or(17891);
             AGENT_PORT.store(port, Ordering::Relaxed);
 
             let backend = std::env::var("PRINT_AGENT_BACKEND")
@@ -59,6 +63,7 @@ pub fn run() {
                 .expect("http client");
 
             let state = http_local::AppState {
+                port,
                 backend_base: backend,
                 client,
             };
@@ -68,20 +73,22 @@ pub fn run() {
                     .enable_all()
                     .build()
                     .expect("tokio runtime");
-                rt.block_on(async move {
-                    http_local::run_server(port, state).await;
-                });
+                let res = rt.block_on(async move { http_local::run_server(port, state).await });
+                if let Err(e) = res {
+                    crate::logger::error(&format!("http server stopped: {}", e));
+                    show_startup_error(port, &e);
+                }
             });
 
             let status = MenuItem::with_id(
                 app,
                 "status",
-                format!("状态：运行中 (127.0.0.1:{port})"),
+                format!("Rust 状态：运行中 (127.0.0.1:{port})"),
                 false,
                 None::<&str>,
             )?;
-            let printer_manage =
-                MenuItem::with_id(app, "printer_manage", "打印机管理", true, None::<&str>)?;
+            let diagnostic_panel =
+                MenuItem::with_id(app, "diagnostic_panel", "诊断面板", true, None::<&str>)?;
             let view_logs = MenuItem::with_id(app, "view_logs", "查看日志", true, None::<&str>)?;
             let test_print =
                 MenuItem::with_id(app, "test_print", "测试打印", true, None::<&str>)?;
@@ -92,7 +99,7 @@ pub fn run() {
                 app,
                 &[
                     &status,
-                    &printer_manage,
+                    &diagnostic_panel,
                     &view_logs,
                     &test_print,
                     &restart,
@@ -100,18 +107,23 @@ pub fn run() {
                 ],
             )?;
 
-            let tooltip = format!("打印代理 · 127.0.0.1:{port}");
-            let mut tray = TrayIconBuilder::new().menu(&menu).tooltip(&tooltip);
+            let tooltip = format!("Rust 打印代理 · 127.0.0.1:{port}");
+            // Keep menu alive for the whole app lifetime.
+            let menu = Box::leak(Box::new(menu));
+            let mut tray = TrayIconBuilder::with_id("rust-agent-tray")
+                .menu(menu)
+                .tooltip(&tooltip);
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
-            let _tray = tray
+            let tray_icon = tray
                 .show_menu_on_left_click(true)
                 .on_menu_event(|app, event| {
                     match event.id().as_ref() {
-                        "printer_manage" => {
-                            if let Err(e) = open_printer_management() {
-                                crate::logger::warn(&format!("open printer manage failed: {}", e));
+                        "diagnostic_panel" => {
+                            let port = AGENT_PORT.load(Ordering::Relaxed);
+                            if let Err(e) = open_diagnostic_panel(app, port) {
+                                crate::logger::warn(&format!("open diagnostic panel failed: {}", e));
                             }
                         }
                         "view_logs" => {
@@ -121,7 +133,7 @@ pub fn run() {
                         }
                         "test_print" => {
                             let port = AGENT_PORT.load(Ordering::Relaxed);
-                            let payload = build_test_pdf(port);
+                            let payload = print_job::test_page_pdf(port);
                             if let Err(e) = print_job::print_pdf_bytes(&payload, None) {
                                 crate::logger::error(&format!("test print failed: {}", e));
                             } else {
@@ -142,6 +154,9 @@ pub fn run() {
                     }
                 })
                 .build(app)?;
+            // Keep tray icon alive for the whole app lifetime.
+            std::mem::forget(tray_icon);
+            crate::logger::info("tray initialized: rust-agent-tray");
 
             Ok(())
         })
@@ -155,36 +170,24 @@ pub fn run() {
 }
 
 #[cfg(feature = "desktop-app")]
-fn open_printer_management() -> Result<(), String> {
-    #[cfg(target_os = "windows")]
-    {
-        Command::new("control")
-            .arg("printers")
-            .spawn()
-            .map_err(|e| e.to_string())?;
+fn open_diagnostic_panel(app: &tauri::AppHandle, port: u16) -> Result<(), String> {
+    let href = format!("http://127.0.0.1:{port}/ui");
+    let u = href.parse::<url::Url>().map_err(|e| e.to_string())?;
+    let webview_url = WebviewUrl::External(u.clone());
+
+    if let Some(w) = app.get_webview_window("diagnostic") {
+        w.navigate(u).map_err(|e| e.to_string())?;
+        let _ = w.show();
+        let _ = w.set_focus();
         return Ok(());
     }
 
-    #[cfg(target_os = "macos")]
-    {
-        Command::new("open")
-            .arg("x-apple.systempreferences:com.apple.preference.printers")
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        Command::new("xdg-open")
-            .arg("settings://printers")
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-
-    #[allow(unreachable_code)]
-    Err("unsupported platform".into())
+    WebviewWindowBuilder::new(app, "diagnostic", webview_url)
+        .title("HIS Print Agent · 诊断")
+        .inner_size(580.0, 780.0)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[cfg(feature = "desktop-app")]
@@ -260,56 +263,18 @@ fn log_file_path() -> PathBuf {
 }
 
 #[cfg(feature = "desktop-app")]
-fn build_test_pdf(port: u16) -> Vec<u8> {
-    let line1 = "Print Agent Test Page";
-    let line2 = format!("Localhost API: 127.0.0.1:{port}");
-    let stream = format!(
-        "BT\n/F1 20 Tf\n36 780 Td\n({}) Tj\n0 -26 Td\n({}) Tj\nET\n",
-        pdf_escape(line1),
-        pdf_escape(&line2)
-    );
-    let content = format!("<< /Length {} >>\nstream\n{}endstream", stream.len(), stream);
-    let objects = vec![
-        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
-        content,
-        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
-    ];
-    build_pdf_bytes(&objects)
-}
-
-#[cfg(feature = "desktop-app")]
-fn build_pdf_bytes(objects: &[String]) -> Vec<u8> {
-    let mut out = b"%PDF-1.4\n".to_vec();
-    let mut offsets: Vec<usize> = Vec::with_capacity(objects.len() + 1);
-    offsets.push(0);
-    for (idx, obj) in objects.iter().enumerate() {
-        offsets.push(out.len());
-        let n = idx + 1;
-        out.extend(format!("{n} 0 obj\n{obj}\nendobj\n").as_bytes());
+fn show_startup_error(port: u16, detail: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let safe = detail.replace('\\', "\\\\").replace('"', "\\\"");
+        let script = format!(
+            "display alert \"Rust Print Agent 启动失败\" message \"端口 {port} 可能已占用，详情: {safe}\" as critical"
+        );
+        let _ = Command::new("osascript").arg("-e").arg(script).spawn();
     }
-
-    let startxref = out.len();
-    out.extend(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
-    out.extend(b"0000000000 65535 f \n");
-    for off in offsets.iter().skip(1) {
-        out.extend(format!("{off:010} 00000 n \n").as_bytes());
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (port, detail);
     }
-    out.extend(
-        format!(
-            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
-            objects.len() + 1,
-            startxref
-        )
-        .as_bytes(),
-    );
-    out
 }
 
-#[cfg(feature = "desktop-app")]
-fn pdf_escape(raw: &str) -> String {
-    raw.replace('\\', "\\\\")
-        .replace('(', "\\(")
-        .replace(')', "\\)")
-}

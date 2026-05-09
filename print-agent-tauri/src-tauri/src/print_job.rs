@@ -371,6 +371,59 @@ pub fn print_pdf_bytes(data: &[u8], printer_name: Option<&str>) -> Result<(), St
     Ok(())
 }
 
+/// One-page test PDF (ASCII), aligned with Go `testpdf.OnePage` (title + localhost line).
+pub fn test_page_pdf(port: u16) -> Vec<u8> {
+    let line1 = "Print Agent Test Page";
+    let line2 = format!("Localhost API: 127.0.0.1:{port}");
+    let stream = format!(
+        "BT\n/F1 20 Tf\n36 780 Td\n({}) Tj\n0 -26 Td\n({}) Tj\nET\n",
+        pdf_escape(line1),
+        pdf_escape(&line2)
+    );
+    let content = format!("<< /Length {} >>\nstream\n{}endstream", stream.len(), stream);
+    let objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>".to_string(),
+        content,
+        "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_string(),
+    ];
+    build_minimal_pdf(&objects)
+}
+
+fn pdf_escape(raw: &str) -> String {
+    raw.replace('\\', "\\\\")
+        .replace('(', "\\(")
+        .replace(')', "\\)")
+}
+
+fn build_minimal_pdf(objects: &[String]) -> Vec<u8> {
+    let mut out = b"%PDF-1.4\n".to_vec();
+    let mut offsets: Vec<usize> = Vec::with_capacity(objects.len() + 1);
+    offsets.push(0);
+    for (idx, obj) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        let n = idx + 1;
+        out.extend(format!("{n} 0 obj\n{obj}\nendobj\n").as_bytes());
+    }
+
+    let startxref = out.len();
+    out.extend(format!("xref\n0 {}\n", objects.len() + 1).as_bytes());
+    out.extend(b"0000000000 65535 f \n");
+    for off in offsets.iter().skip(1) {
+        out.extend(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    out.extend(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{}\n%%EOF\n",
+            objects.len() + 1,
+            startxref
+        )
+        .as_bytes(),
+    );
+    out
+}
+
 pub fn runtime_readiness() -> Result<(), String> {
     #[cfg(windows)]
     {

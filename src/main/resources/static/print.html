@@ -521,9 +521,9 @@ function doPrint() {
   iframe.contentWindow.print();
 }
 
-// ── 生成 PDF（Puppeteer 服务端） ──────────────────────────────────────────────
+// ── 生成 PDF（统一 EMR HTML→PDF 服务） ─────────────────────────────────────
 /**
- * 调用 POST /print/pdf，由服务端 Puppeteer 渲染 PDF。
+ * 调用 POST /print/pdf，由服务端转发至统一 /emr-print/htmlToPdf。
  * 修复：使用 <a download> 方式触发下载，避免弹窗拦截；
  *       浏览器同时会内联预览 PDF（如果配置了 PDF 查看器）。
  */
@@ -537,7 +537,7 @@ async function doPdf() {
 
   $('btnPdf').disabled = true;
   $('btnPdf').textContent = '⏳ 生成中…';
-  setStatus('loading', 'Puppeteer 生成 PDF 中…');
+  setStatus('loading', '统一服务生成 PDF 中…');
 
   try {
     const resp = await fetch('/print/pdf', {
@@ -569,8 +569,8 @@ async function doPdf() {
 
   } catch (e) {
     setStatus('error', 'PDF 生成失败');
-    if (e.message.includes('503') || e.message.includes('Puppeteer') || e.message.includes('不可达')) {
-      toast('❌ Puppeteer 服务未启动！运行：cd puppeteer-service && node server.js', 'error');
+    if (e.message.includes('503') || e.message.includes('HTML→PDF') || e.message.includes('不可达')) {
+      toast('❌ 统一 HTML→PDF 服务不可用，请检查 application.yml 中 print.emr-print.html-to-pdf-url 与网络', 'error');
     } else {
       toast('❌ PDF 生成失败：' + e.message, 'error');
     }
@@ -645,8 +645,8 @@ async function doSilentPrint() {
     setStatus('error', '打印失败');
     if (e.message.includes('Failed to fetch') || e.message.includes('NetworkError')) {
       toast(`❌ 无法连接 ${modeMeta.label}，请先启动对应代理`, 'error');
-    } else if (e.message.includes('503') || e.message.includes('Puppeteer') || e.message.includes('不可达')) {
-      toast('❌ Puppeteer 服务未启动！运行：cd puppeteer-service && node server.js', 'error');
+    } else if (e.message.includes('503') || e.message.includes('HTML→PDF') || e.message.includes('不可达')) {
+      toast('❌ 统一 HTML→PDF 服务不可用，请检查 print.emr-print.html-to-pdf-url 与网络', 'error');
     } else if (e.message.includes('打印机') || e.message.includes('not found')) {
       toast('❌ ' + e.message, 'error');
     } else {

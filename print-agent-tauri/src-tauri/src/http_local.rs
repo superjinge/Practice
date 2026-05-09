@@ -4,7 +4,7 @@ use axum::body::Bytes;
 use axum::extract::{Query, State};
 use base64::{engine::general_purpose, Engine as _};
 use axum::http::{header::CONTENT_TYPE, HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Response};
+use axum::response::{Html, IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::Deserialize;
@@ -14,8 +14,14 @@ use tower_http::cors::{Any, CorsLayer};
 use crate::logger;
 use crate::print_job;
 
+const PANEL_HTML: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../print-agent-go/internal/server/web/panel.html"
+));
+
 #[derive(Clone)]
 pub struct AppState {
+    pub port: u16,
     pub backend_base: String,
     pub client: reqwest::Client,
 }
@@ -25,7 +31,7 @@ pub struct PrinterQuery {
     pub printer: Option<String>,
 }
 
-pub async fn run_server(port: u16, state: AppState) {
+pub async fn run_server(port: u16, state: AppState) -> Result<(), String> {
     let cors = CorsLayer::new()
         .allow_origin(Any)
         .allow_methods(Any)
@@ -35,6 +41,9 @@ pub async fn run_server(port: u16, state: AppState) {
         .route("/health", get(health))
         .route("/ready", get(ready))
         .route("/printers", get(printers))
+        .route("/ui", get(serve_panel))
+        .route("/v1/runtime-config", get(runtime_config))
+        .route("/v1/test-print", axum::routing::post(test_print))
         .route("/v1/print-pdf", axum::routing::post(print_pdf))
         .route("/v1/fetch-and-print", axum::routing::post(fetch_and_print))
         .layer(cors)
@@ -44,15 +53,13 @@ pub async fn run_server(port: u16, state: AppState) {
     logger::info(&format!("http server binding {}", addr));
     let listener = match tokio::net::TcpListener::bind(&addr).await {
         Ok(l) => l,
-        Err(e) => {
-            logger::error(&format!("bind failed {}: {}", addr, e));
-            return;
-        }
+        Err(e) => return Err(format!("bind failed {}: {}", addr, e)),
     };
     logger::info("http server bind success");
     if let Err(e) = axum::serve(listener, app).await {
-        logger::error(&format!("axum serve failed: {}", e));
+        return Err(format!("axum serve failed: {}", e));
     }
+    Ok(())
 }
 
 async fn health() -> Json<Value> {
@@ -112,6 +119,38 @@ async fn ready() -> Response {
         StatusCode::SERVICE_UNAVAILABLE
     };
     (status, body).into_response()
+}
+
+async fn serve_panel() -> Html<&'static str> {
+    Html(PANEL_HTML)
+}
+
+async fn runtime_config(State(state): State<AppState>) -> Json<Value> {
+    Json(json!({
+        "port": state.port,
+        "backendBase": state.backend_base,
+        "service": "print-agent-rust"
+    }))
+}
+
+#[derive(Deserialize)]
+struct TestPrintBody {
+    #[serde(default)]
+    printer_name: Option<String>,
+}
+
+async fn test_print(
+    State(state): State<AppState>,
+    Json(body): Json<TestPrintBody>,
+) -> Result<Json<Value>, ApiError> {
+    let pdf = print_job::test_page_pdf(state.port);
+    let printer = body.printer_name;
+    let printer_out = printer.clone().unwrap_or_default();
+    tokio::task::spawn_blocking(move || print_job::print_pdf_bytes(&pdf, printer.as_deref()))
+        .await
+        .map_err(|_| api_err("spawn"))?
+        .map_err(api_err)?;
+    Ok(Json(json!({ "success": true, "printer": printer_out })))
 }
 
 async fn printers() -> Result<Json<Value>, ApiError> {

@@ -31,6 +31,7 @@ async fn main() {
         .expect("http client");
 
     let state = AppState {
+        port,
         backend_base: backend.clone(),
         client,
     };
@@ -38,5 +39,7 @@ async fn main() {
     logger::info(&format!(
         "Rust print agent(server_only) listening on 127.0.0.1:{port}, backend={backend}"
     ));
-    http_local::run_server(port, state).await;
+    if let Err(e) = http_local::run_server(port, state).await {
+        logger::error(&format!("server_only stopped: {}", e));
+    }
 }

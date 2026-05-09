@@ -3,8 +3,8 @@ package org.example.print.controller;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.example.print.PrintService;
-import org.example.print.pdf.PuppeteerService;
-import org.example.print.pdf.PuppeteerUnavailableException;
+import org.example.print.pdf.EmrPrintService;
+import org.example.print.pdf.EmrPrintUnavailableException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -24,8 +24,8 @@ import java.util.Map;
  *
  * <ul>
  *   <li>{@code POST /print/preview}      — FreeMarker 渲染 HTML，供前端 iframe 预览 + {@code window.print()}</li>
- *   <li>{@code POST /print/pdf}          — Puppeteer 生成 PDF 二进制流，前端新标签页打开</li>
- *   <li>{@code POST /print/silent-print} — Puppeteer 生成 PDF 后服务端用 {@code lp} 命令推送到打印机，零弹窗</li>
+ *   <li>{@code POST /print/pdf}          — 统一 EMR HTML→PDF 服务生成 PDF 二进制流</li>
+ *   <li>{@code POST /print/silent-print} — 统一服务生成 PDF 后本机 {@code lp} 静默打印，零弹窗</li>
  * </ul>
  */
 @Slf4j
@@ -35,10 +35,10 @@ import java.util.Map;
 public class PrintController {
 
     private final PrintService printService;
-    private final PuppeteerService puppeteerService;
+    private final EmrPrintService emrPrintService;
 
     /**
-     * 获取本机可用打印机列表，代理自 Puppeteer Node.js 服务的 /printers 接口。
+     * 获取本机可用打印机列表（{@code lpstat}，需运行环境已安装 CUPS）。
      *
      * <p>前端直接跨域调用 3000 端口会被浏览器 CORS 策略拦截，
      * 统一通过此端点转发，前端只与 8080 通信。</p>
@@ -48,9 +48,9 @@ public class PrintController {
     @GetMapping("/printers")
     public ResponseEntity<?> printers() {
         try {
-            Map<String, Object> result = puppeteerService.listPrinters();
+            Map<String, Object> result = emrPrintService.listPrinters();
             return ResponseEntity.ok(result);
-        } catch (PuppeteerUnavailableException e) {
+        } catch (EmrPrintUnavailableException e) {
             log.warn("[PrintController] 获取打印机列表失败: {}", e.getMessage());
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Collections.singletonMap("error", e.getMessage()));
@@ -70,7 +70,7 @@ public class PrintController {
     }
 
     /**
-     * Puppeteer PDF 生成接口，返回 PDF 二进制流（浏览器新标签页打开或下载）。
+     * 统一 EMR HTML→PDF 接口，返回 PDF 二进制流（浏览器打开或下载）。
      *
      * <pre>
      * POST /print/pdf
@@ -86,7 +86,7 @@ public class PrintController {
                 request.getParams());
 
         try {
-            byte[] pdf = puppeteerService.renderPdf(
+            byte[] pdf = emrPrintService.renderPdf(
                     html,
                     request.getPaperSize(),
                     request.getOrientation(),
@@ -98,8 +98,8 @@ public class PrintController {
             headers.add(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"print.pdf\"");
             return new ResponseEntity<>(pdf, headers, HttpStatus.OK);
 
-        } catch (PuppeteerUnavailableException e) {
-            log.warn("[PrintController] Puppeteer 服务不可用: {}", e.getMessage());
+        } catch (EmrPrintUnavailableException e) {
+            log.warn("[PrintController] HTML→PDF 服务不可用: {}", e.getMessage());
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Collections.singletonMap("error", e.getMessage()));
         }
@@ -129,7 +129,7 @@ public class PrintController {
                 request.getParams());
 
         try {
-            Map<String, Object> result = puppeteerService.silentPrint(
+            Map<String, Object> result = emrPrintService.silentPrint(
                     html,
                     request.getPaperSize(),
                     request.getOrientation(),
@@ -137,8 +137,8 @@ public class PrintController {
                     request.getPrinterName());
             return ResponseEntity.ok(result);
 
-        } catch (PuppeteerUnavailableException e) {
-            log.warn("[PrintController] Puppeteer 服务不可用: {}", e.getMessage());
+        } catch (EmrPrintUnavailableException e) {
+            log.warn("[PrintController] 静默打印不可用: {}", e.getMessage());
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
                     .body(Collections.singletonMap("error", e.getMessage()));
         }
